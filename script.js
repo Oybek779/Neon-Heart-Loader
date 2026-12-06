@@ -1,6 +1,6 @@
-const PARTICLE_COUNT = 25000;
-const HEART_SCALE = 4.2;
-const HEART_VERTICAL_OFFSET = -10;
+const PARTICLE_COUNT = 120000;
+const HEART_SCALE = 3.75;
+const HEART_VERTICAL_OFFSET = -24;
 const BASE_SPREAD = 0.9;
 const SPRING_FORCE = 0.018;
 const DAMPING = 0.9;
@@ -143,22 +143,31 @@ function generateTextTargets(text) {
   textCanvas.height = height;
   textCtx.clearRect(0, 0, width, height);
 
-  const fontSize = Math.max(140, Math.min(320, 1200 / Math.max(text.length, 1)));
+  let fontSize = Math.max(280, Math.min(560, 2600 / Math.max(text.length, 1)));
   textCtx.fillStyle = "#ffffff";
   textCtx.textAlign = "center";
   textCtx.textBaseline = "middle";
+  textCtx.font = `700 ${fontSize}px "Segoe UI", sans-serif`;
+  const maxTextWidth = width * 0.82;
+  const measuredWidth = Math.max(1, textCtx.measureText(text).width);
+  if (measuredWidth > maxTextWidth) {
+    fontSize *= maxTextWidth / measuredWidth;
+  }
   textCtx.font = `700 ${fontSize}px "Segoe UI", sans-serif`;
   textCtx.fillText(text, width * 0.5, height * 0.5);
 
   const pixels = textCtx.getImageData(0, 0, width, height).data;
   const coords = [];
-  const sampleStep = 3;
+  const sampleStep = 1;
 
   for (let y = 0; y < height; y += sampleStep) {
     for (let x = 0; x < width; x += sampleStep) {
       const alpha = pixels[(y * width + x) * 4 + 3];
-      if (alpha > 60) {
+      if (alpha > 40) {
+        // Slight oversampling at every solid pixel to keep density
+        // uniformly high across the full text width.
         coords.push({ x, y });
+        coords.push({ x: x + 0.35, y });
       }
     }
   }
@@ -169,7 +178,8 @@ function generateTextTargets(text) {
     return textTargets;
   }
 
-  const scale = 0.24;
+  const lengthScale = Math.min(1, 10 / Math.max(text.length, 1));
+  const scale = 0.16 + 0.08 * lengthScale;
   const centerX = width * 0.5;
   const centerY = height * 0.5;
 
@@ -178,7 +188,7 @@ function generateTextTargets(text) {
     const p = coords[(Math.random() * coords.length) | 0];
     textTargets[idx] = (p.x - centerX) * scale + (Math.random() - 0.5) * 0.9;
     textTargets[idx + 1] =
-      (centerY - p.y) * scale - 18 + (Math.random() - 0.5) * 0.9;
+      (centerY - p.y) * scale + (Math.random() - 0.5) * 0.9;
     textTargets[idx + 2] = (Math.random() - 0.5) * 12;
   }
 
@@ -244,13 +254,23 @@ function animate(now) {
       positions[idx + 2] - mouseWorld.z
     );
     const distSq = tempVec.lengthSq();
-    if (distSq < MOUSE_RADIUS * MOUSE_RADIUS) {
+    if (distSq > 16 && distSq < MOUSE_RADIUS * MOUSE_RADIUS) {
       const dist = Math.sqrt(Math.max(1e-4, distSq));
       const force = (1 - dist / MOUSE_RADIUS) * MOUSE_FORCE;
       tempVec.multiplyScalar(1 / dist);
       velocities[idx] += tempVec.x * force;
       velocities[idx + 1] += tempVec.y * force;
       velocities[idx + 2] += tempVec.z * force * 0.6;
+    } else if (distSq <= 16) {
+      // If a particle somehow gets extremely close to the cursor,
+      // snap it just outside a small inner radius so it cannot jitter
+      // directly under the mouse.
+      const dist = Math.sqrt(Math.max(1e-4, distSq));
+      tempVec.multiplyScalar(1 / dist);
+      const safeRadius = 4.1;
+      positions[idx] = mouseWorld.x + tempVec.x * safeRadius;
+      positions[idx + 1] = mouseWorld.y + tempVec.y * safeRadius;
+      positions[idx + 2] = mouseWorld.z + tempVec.z * safeRadius;
     }
 
     velocities[idx] *= DAMPING;
@@ -271,10 +291,13 @@ function animate(now) {
 }
 
 function onResize() {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  camera.aspect = width / height;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(width, height);
+  composer.setSize(width, height);
+  bloomPass.setSize(width, height);
 }
 
 initParticles();
@@ -291,6 +314,10 @@ window.addEventListener("touchmove", (event) => {
 window.addEventListener("touchend", clearMouseInfluence);
 
 const input = document.getElementById("text-input");
+const ui = document.querySelector(".ui");
+if (ui) {
+  ui.style.width = "min(760px, 88vw)";
+}
 input.addEventListener("input", (event) => {
   setMorphTargetFromInput(event.target.value);
 });
